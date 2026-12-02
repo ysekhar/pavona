@@ -19,6 +19,12 @@ class cip_rand_rst_safe_base_vseq #(
 
   bit expect_fatal_alerts = 1'b0;
 
+  // Only the outer sequence owns these workers. Stress children use that same service,
+  // so a child handoff cannot create a second consumer of a monitor request FIFO.
+  protected alert_receiver_rst_safe_response_seq alert_responders[string];
+  protected alert_receiver_rst_safe_ping_seq alert_ping_sequences[string];
+  protected bit alert_services_stopping;
+
   // csr queues
   dv_base_reg all_csrs[$];
   dv_base_reg intr_state_csrs[$];
@@ -78,14 +84,114 @@ class cip_rand_rst_safe_base_vseq #(
     extract_common_csrs();
   endtask
 
+  task body();
+    if (reset_ctrl_higher_seq || p_sequencer.alert_rst_safe_sequencer_h.size() == 0) begin
+      super.body();
+      return;
+    end
+    alert_services_stopping = 0;
+
+    // Keep services beside the primary reset owner, not in a UVM phase sequence. Each
+    // service is cancelled on reset and uses fresh sequence objects in the next epoch.
+    // Normal completion instead stops PING first and lets an owned ACK command finish.
+    fork
+      begin
+        foreach (p_sequencer.alert_rst_safe_sequencer_h[name]) begin
+          automatic string alert_name = name;
+          fork
+            run_alert_channel(alert_name);
+          join_none
+        end
+        wait fork;
+      end
+      begin
+        super.body();
+        stop_alert_services();
+      end
+    join_any
+    disable fork;
+  endtask : body
+
+  virtual function bit enable_alert_pings();
+    return 1;
+  endfunction : enable_alert_pings
+
+  protected task run_alert_channel(string alert_name);
+    cfg.reset_domain.wait_reset_assert();
+    forever begin
+      cfg.reset_domain.wait_reset_deassert();
+      alert_responders[alert_name] = alert_receiver_rst_safe_response_seq::type_id::create(
+          {"alert_responder_", alert_name});
+      if (enable_alert_pings()) begin
+        alert_ping_sequences[alert_name] = alert_receiver_rst_safe_ping_seq::type_id::create(
+            {"alert_ping_sequence_", alert_name});
+        alert_ping_sequences[alert_name].delay_sequencer_h =
+            p_sequencer.alert_delay_sequencer_h[alert_name];
+      end
+      `uvm_info(`gfn, $sformatf("Starting reset-safe alert service: %s ping=%0b",
+                               alert_name, enable_alert_pings()), UVM_LOW)
+      fork
+        alert_responders[alert_name].start(
+            p_sequencer.alert_rst_safe_sequencer_h[alert_name], this);
+        begin
+          if (enable_alert_pings()) begin
+            alert_ping_sequences[alert_name].start(
+                p_sequencer.alert_rst_safe_sequencer_h[alert_name], this);
+          end
+          // A normal ping stop must not kill an ACK that is still completing.
+          // stop_alert_services() owns that normal shutdown boundary.
+          wait (0);
+        end
+        cfg.reset_domain.wait_reset_assert();
+      join_any
+      disable fork;
+      if (alert_services_stopping) return;
+      alert_responders.delete(alert_name);
+      alert_ping_sequences.delete(alert_name);
+      // The agent releases its driver item and stops the sequencer on reset. Do not
+      // drain old requests or add ACK permission tokens to release a cancelled worker.
+    end
+  endtask : run_alert_channel
+
+  protected task stop_alert_services();
+    alert_services_stopping = 1;
+    foreach (alert_ping_sequences[name]) begin
+      wait (alert_ping_sequences[name].started);
+      alert_ping_sequences[name].request_stop();
+    end
+    foreach (alert_ping_sequences[name]) alert_ping_sequences[name].wait_for_stop();
+    foreach (alert_responders[name]) begin
+      wait (alert_responders[name].started);
+      wait (!alert_responders[name].processing_request);
+      alert_responders[name].kill();
+    end
+    `uvm_info(`gfn, "Reset-safe alert services stopped after primary sequence completion",
+              UVM_LOW)
+  endtask : stop_alert_services
+
   // Alert initialization can finish after DUT reset is released.
   // Call from main_thread() before stimulus that needs the alert channel,
   // so reset can terminate this wait with the functional work.
   virtual task alerts_ready();
     foreach (cfg.list_of_alerts[i]) begin
-      if (cfg.m_alert_agent_cfgs[cfg.list_of_alerts[i]].is_active) begin
-        `DV_WAIT(cfg.m_alert_agent_cfgs[cfg.list_of_alerts[i]].alert_init_done == 1)
-      end
+      string alert_name = cfg.list_of_alerts[i];
+      if (!cfg.m_alert_agent_cfgs[alert_name].is_active) continue;
+      if (p_sequencer.alert_init_observed[alert_name]) continue;
+      // Consume only the initialization prefix of this independent subscription. Leave
+      // any immediately following ALERT start for the functional consumer. The virtual
+      // sequencer clears this receipt and its FIFO on reset, not on a stress-child handoff.
+      `DV_SPINWAIT(
+        begin
+            alert_esc_seq_item item;
+          do begin
+            p_sequencer.alert_observation_fifos[alert_name].get(item);
+            `DV_CHECK_FATAL(item.observation_kind inside {
+                AlertEscObsAlertPins, AlertEscObsAlertInitRequest, AlertEscObsAlertInitComplete},
+                $sformatf("Expected alert initialization on %s", alert_name))
+          end while (item.observation_kind != AlertEscObsAlertInitComplete);
+          p_sequencer.alert_init_observed[alert_name] = 1;
+        end,
+        $sformatf("Timed out waiting for alert initialization on %s", alert_name))
     end
   endtask : alerts_ready
 
@@ -499,10 +605,18 @@ class cip_rand_rst_safe_base_vseq #(
     // least the length of a single handshake.
     int check_cycles = $urandom_range(max_alert_handshake_cycles, max_alert_handshake_cycles * 3);
 
-    // Take a snapshot of the number of pings that has been seen for the alert in question. If we
-    // see a ping while we're waiting, we want to stop immediately since we won't be able to
-    // decipher the resulting alert.
-    int unsigned ping_count = alert_cfg.ping_count;
+    alert_esc_seq_item observation;
+    bit ping_observed = 0;
+
+    // Start a new observation window, equivalent to the old ping-count snapshot. Only a
+    // physically observed PING during this check can explain an otherwise unexpected ALERT.
+    // The reset-safe monitor does not maintain runtime state in alert_cfg. This subscription
+    // is separate from the functional sequence, responder, and scoreboard subscriptions.
+    while (p_sequencer.alert_post_check_fifos[alert_name].try_get(observation)) begin end
+
+    // TODO: Move this retained pin-level post-sequence check into the common checker as part
+    // of the agreed alert-checking work. Keep its current timing and failure policy here;
+    // its ping information comes from independent observations, not monitor updates to cfg.
 
     // The alert may have been triggered already. Assuming it is not fatal, wait long enough
     // for any such alert to be acknowledged and cleared. This would normally be a known
@@ -525,10 +639,16 @@ class cip_rand_rst_safe_base_vseq #(
     // If there's alert visible through alert_tx_final, we must have stopped early. This must mean
     // that an unexpected alert was generated.
     if (alert_cfg.vif.alert_tx_final.alert_p && !alert_cfg.vif.alert_tx_final.alert_n) begin
-      // If ping_count has changed, the alert was probably due to the ping and we should
-      // ignore it (but print a debug message). If ping_count is unchanged, the alert fired
-      // when we didn't expect it to.
-      if (alert_cfg.ping_count == ping_count)
+      // A PING in this window makes the physical ALERT ambiguous. Preserve the existing
+      // exception for that case, but do not let observations from an earlier check excuse it.
+      while (p_sequencer.alert_post_check_fifos[alert_name].try_get(observation)) begin
+        if (observation.observation_kind == AlertEscObsAlertPingStart) begin
+          ping_observed = 1;
+          `uvm_info(`gfn, $sformatf("Post-sequence check observed PING on %s at edge %0d",
+                                   alert_name, observation.observation_ref_edge), UVM_HIGH)
+        end
+      end
+      if (!ping_observed)
         `uvm_error("Alert %0s fired unexpectedly.", alert_name)
       else
         `uvm_info(`gfn,
@@ -549,8 +669,11 @@ class cip_rand_rst_safe_base_vseq #(
 
         fork begin : isolation_fork
           foreach(cfg.m_alert_agent_cfgs[alert_name]) begin
+            // Capture the channel before the child starts. Otherwise the workers can use
+            // the same final loop value and consume each other's PING observations.
+            automatic string local_alert_name = alert_name;
             fork
-              check_not_fatal_alert(alert_name, cfg.m_alert_agent_cfgs[alert_name]);
+              check_not_fatal_alert(local_alert_name, cfg.m_alert_agent_cfgs[local_alert_name]);
             join_none
           end
           wait fork;

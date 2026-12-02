@@ -36,12 +36,12 @@ class cip_base_test #(type CFG_T = cip_base_env_cfg,
   virtual task run_seq(string test_seq_s, uvm_phase phase);
     super.run_seq(test_seq_s, phase);
 
-    // CIP owns the alert agents in both the legacy and reset-safe environments,
-    // so their normal end-of-test lifecycle belongs here. Once the primary
-    // sequence and its objection lifecycle have completed in dv_base_test,
-    // stop only each periodic ping producer. Reactive alert response sequences
-    // remain alive through this cleanup, and an already-active ping handshake
-    // finishes normally before this task returns.
+    // Stop agent-owned periodic ping producers after the primary sequence returns so they
+    // cannot start new traffic while the test is ending. Keep alert responders active until
+    // any ping already in progress completes. Agents whose ping producers were stopped by
+    // the primary sequence have no additional work here.
+    // TODO: Remove this override and the empty agent shutdown method once the primary
+    // sequence owns shutdown of all ping producers.
     foreach (env.m_alert_agent[alert_name]) begin
       env.m_alert_agent[alert_name].stop_default_ping_sequence();
     end

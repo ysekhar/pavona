@@ -1,0 +1,23 @@
+// Copyright zeroRISC Inc.
+// Licensed under the Apache License, Version 2.0, see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
+{
+  testpoints: [
+    {
+      name: alert_test
+      desc: '''
+            Verify software alert injection through the ALERT_TEST register.
+            - Write a random mask and check that only the requested channels start handshakes.
+            - Rewrite a pending channel before ACK and check that no extra handshake follows.
+            - Optionally trigger an idle channel while other channels await ACK.
+            - Release ACK permission and check completion through independent monitor items.
+            - Check for extra alerts after each batch and during the final quiet interval.
+            - Repeat with random masks, delays, and write counts.
+            Software test pulses must not become sticky faults on fatal alert channels.
+            Block-specific alert sources and PING checking are outside this workload.
+            '''
+      stage: V2
+      tests: ["{name}{intf}_rst_safe_alert_test"]
+    }
+  ]
+}
