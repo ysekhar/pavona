@@ -5,7 +5,7 @@
   name: "ac_range_check"
   import_testplans: [
     "hw/dv/tools/dvsim/testplans/rst_safe_csr_testplan.hjson",
-    "hw/dv/tools/dvsim/testplans/alert_test_testplan.hjson",
+    "hw/dv/tools/dvsim/testplans/rst_safe_alert_test_testplan.hjson",
     "hw/dv/tools/dvsim/testplans/rst_safe_intr_test_testplan.hjson",
     "hw/dv/tools/dvsim/testplans/shadow_reg_errors_testplan.hjson",
     "hw/dv/tools/dvsim/testplans/rst_safe_tl_device_access_types_testplan.hjson",
