@@ -10,6 +10,7 @@ filesets:
     depend:
       - lowrisc:prim:all:0.1
       - lowrisc:dv:dv_lib
+      - lowrisc:dv:clk_rst_agent
     files:
       - alert_esc_if.sv
       - alert_esc_probe_if.sv
@@ -17,6 +18,12 @@ filesets:
       - alert_esc_agent_cfg.sv: {is_include_file: true}
       - alert_esc_agent.sv: {is_include_file: true}
       - alert_esc_agent_cov.sv: {is_include_file: true}
+      - alert_esc_rst_safe_sequencer.sv: {is_include_file: true}
+      - alert_esc_rst_safe_base_driver.sv: {is_include_file: true}
+      - alert_sender_rst_safe_driver.sv: {is_include_file: true}
+      - esc_receiver_rst_safe_driver.sv: {is_include_file: true}
+      - alert_esc_rst_safe_monitor.sv: {is_include_file: true}
+      - alert_esc_rst_safe_agent.sv: {is_include_file: true}
       - alert_esc_base_driver.sv: {is_include_file: true}
       - alert_sender_driver.sv: {is_include_file: true}
       - alert_receiver_driver.sv: {is_include_file: true}
@@ -28,6 +35,12 @@ filesets:
       - esc_monitor.sv: {is_include_file: true}
       - alert_esc_seq_item.sv: {is_include_file: true}
       - alert_esc_sequencer.sv: {is_include_file: true}
+      - esc_alert_rst_safe_config_params.sv: {is_include_file: true}
+      - alert_receiver_rst_safe_driver.sv: {is_include_file: true}
+      - esc_sender_rst_safe_driver.sv: {is_include_file: true}
+      - seq_lib/alert_receiver_rst_safe_response_seq.sv: {is_include_file: true}
+      - seq_lib/alert_receiver_rst_safe_ping_seq.sv: {is_include_file: true}
+      - seq_lib/esc_sender_rst_safe_seq.sv: {is_include_file: true}
       - seq_lib/alert_receiver_base_seq.sv: {is_include_file: true}
       - seq_lib/alert_receiver_alert_rsp_seq.sv: {is_include_file: true}
       - seq_lib/alert_receiver_ping_seq.sv: {is_include_file: true}
@@ -37,6 +50,10 @@ filesets:
       - seq_lib/alert_sender_seq.sv: {is_include_file: true}
       - seq_lib/esc_receiver_base_seq.sv: {is_include_file: true}
       - seq_lib/esc_receiver_esc_rsp_seq.sv: {is_include_file: true}
+      - seq_lib/alert_esc_rst_safe_base_seq.sv: {is_include_file: true}
+      - seq_lib/alert_esc_rst_safe_response_seq.sv: {is_include_file: true}
+      - seq_lib/alert_esc_rst_safe_alert_seq.sv: {is_include_file: true}
+      - seq_lib/alert_esc_rst_safe_integrity_seq.sv: {is_include_file: true}
     file_type: systemVerilogSource
 
 targets:
