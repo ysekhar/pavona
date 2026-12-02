@@ -125,6 +125,11 @@ class cip_rst_safe_tl_intg_err_vseq #(
   extern virtual task check_integrity_status(bit fault_expected);
   extern virtual task check_repeated_alerts(uint count);
   extern virtual function void check_no_native_alerts();
+  // This independent subscription must not count a ping response as fault evidence.
+  // Track only the physical ordering, without reading the responder or scoreboard state.
+  protected bit ping_pending;
+  protected bit handshake_is_ping;
+  extern protected function bit is_ping_observation(alert_esc_seq_item item);
 endclass : cip_rst_safe_tl_intg_err_vseq
 
 task cip_rst_safe_tl_intg_err_vseq::body();
@@ -191,6 +196,8 @@ endtask : body
 task cip_rst_safe_tl_intg_err_vseq::main_thread();
   cip_rst_safe_tl_intg_err_config_parameters intg_config_params;
   string ral_name;
+  ping_pending = 0;
+  handshake_is_ping = 0;
   `downcast(intg_config_params, config_params)
   disable_coverage_sample_for_csr_test();
   alerts_ready();
@@ -290,8 +297,10 @@ task cip_rst_safe_tl_intg_err_vseq::check_repeated_alerts(uint count);
   while (completed < count) begin
     alert_esc_seq_item item;
     p_sequencer.alert_observation_fifos[cfg.tl_intg_alert_name].get(item);
+    // This test counts complete fault-reporting exchanges, not intermediate pin updates.
+    if (item.observation_kind == AlertEscObsAlertPins) continue;
     // A ping response is not evidence of reporting the injected integrity fault.
-    if (item.alert_esc_type == AlertEscPingTrans) continue;
+    if (is_ping_observation(item)) continue;
     `DV_CHECK_EQ_FATAL(item.alert_esc_type, AlertEscSigTrans)
     `DV_CHECK_EQ_FATAL(item.ping_timeout, 0)
     case (item.alert_handshake_sta)
@@ -319,10 +328,31 @@ function void cip_rst_safe_tl_intg_err_vseq::check_no_native_alerts();
   // Check, do not silently flush, observations outside the fault episode. Only reset may
   // discard an unfinished fatal-alert handshake. Pings are independent healthy traffic.
   while (p_sequencer.alert_observation_fifos[cfg.tl_intg_alert_name].try_get(item)) begin
-    `DV_CHECK_EQ_FATAL(item.alert_esc_type, AlertEscPingTrans,
+    if (item.observation_kind == AlertEscObsAlertPins) continue;
+    `DV_CHECK_FATAL(is_ping_observation(item),
                       "Unexpected native alert outside the integrity fault episode")
   end
 endfunction : check_no_native_alerts
+
+function bit cip_rst_safe_tl_intg_err_vseq::is_ping_observation(alert_esc_seq_item item);
+  case (item.observation_kind)
+    AlertEscObsAlertPingStart: begin
+      ping_pending = 1;
+      return 1;
+    end
+    AlertEscObsAlertHandshakeStart: begin
+      handshake_is_ping = ping_pending;
+      return handshake_is_ping;
+    end
+    AlertEscObsAlertHandshakeComplete: begin
+      if (!handshake_is_ping) return 0;
+      ping_pending = 0;
+      handshake_is_ping = 0;
+      return 1;
+    end
+    default: return 0;
+  endcase
+endfunction : is_ping_observation
 
 task cip_rst_safe_tl_intg_err_vseq::reset_trigger_thread();
   reset_seq rst_seq;

@@ -14,7 +14,7 @@ class cip_rst_safe_base_env #(type CFG_T               = cip_rst_safe_base_env_c
 
   tl_rst_safe_agent                                  m_tl_agents[string];
   tl_reg_adapter #(tl_seq_item)                      m_tl_reg_adapters[string];
-  alert_esc_agent                                    m_alert_agent[string];
+  alert_esc_rst_safe_agent                           m_alert_agent[string];
   push_pull_agent#(.DeviceDataWidth(EDN_DATA_WIDTH)) m_edn_pull_agent[];
   clk_rst_agent                                      clk_rst_agt;
   delay_agent                                        delay_agt;
@@ -98,18 +98,17 @@ class cip_rst_safe_base_env #(type CFG_T               = cip_rst_safe_base_env_c
     foreach(cfg.list_of_alerts[i]) begin
       string alert_name = cfg.list_of_alerts[i];
       string agent_name = {"m_alert_agent_", alert_name};
-      string common_seq_type;
-      void'($value$plusargs("run_%0s", common_seq_type));
-      m_alert_agent[alert_name] = alert_esc_agent::type_id::create(agent_name, this);
+      m_alert_agent[alert_name] = alert_esc_rst_safe_agent::type_id::create(agent_name, this);
       uvm_config_db#(alert_esc_agent_cfg)::set(this, agent_name, "cfg",
           cfg.m_alert_agent_cfgs[alert_name]);
       cfg.m_alert_agent_cfgs[alert_name].en_cov = cfg.en_cov;
       cfg.m_alert_agent_cfgs[alert_name].clk_freq_mhz = int'(cfg.clk_freq_mhz);
-
-      // Alert_test sequence will wait until alert checked then drive response manually.
-      if (common_seq_type == "alert_test") begin
-        cfg.m_alert_agent_cfgs[alert_name].start_default_rsp_seq = 0;
-      end
+      cfg.m_alert_agent_cfgs[alert_name].reset_domain = cfg.reset_domain;
+      // The primary sequence owns ACK and PING workers. This environment never starts a
+      // default phase sequence, including for software-controlled acknowledgement tests.
+      cfg.m_alert_agent_cfgs[alert_name].start_default_rsp_seq = 0;
+      `uvm_info(`gfn, $sformatf("Alert channel %s uses alert_esc_rst_safe_agent", alert_name),
+                UVM_LOW)
     end
 
     // Create and configure the EDN agent if available.
@@ -184,12 +183,14 @@ class cip_rst_safe_base_env #(type CFG_T               = cip_rst_safe_base_env_c
     end
     foreach (cfg.list_of_alerts[i]) begin
       string alert_name = cfg.list_of_alerts[i];
-      m_alert_agent[alert_name].monitor.alert_esc_port.connect(
+      m_alert_agent[alert_name].monitor.analysis_port.connect(
           scoreboard.alert_fifos[alert_name].analysis_export);
       // Broadcast the same immutable observations to a separate sequence subscription.
-      // Checking and automatic responses retain their existing FIFO ownership.
-      m_alert_agent[alert_name].monitor.alert_esc_port.connect(
+      // The ACK responder and ping producer have separate subscriptions inside their agent.
+      m_alert_agent[alert_name].monitor.analysis_port.connect(
           virtual_sequencer.alert_observation_fifos[alert_name].analysis_export);
+      m_alert_agent[alert_name].monitor.analysis_port.connect(
+          virtual_sequencer.alert_post_check_fifos[alert_name].analysis_export);
     end
 
     foreach (cfg.m_tl_agent_cfgs[i]) begin
@@ -202,8 +203,10 @@ class cip_rst_safe_base_env #(type CFG_T               = cip_rst_safe_base_env_c
     end
     foreach(cfg.list_of_alerts[i]) begin
       if (cfg.m_alert_agent_cfgs[cfg.list_of_alerts[i]].is_active) begin
-        virtual_sequencer.alert_esc_sequencer_h[cfg.list_of_alerts[i]] =
+        virtual_sequencer.alert_rst_safe_sequencer_h[cfg.list_of_alerts[i]] =
             m_alert_agent[cfg.list_of_alerts[i]].sequencer;
+        virtual_sequencer.alert_delay_sequencer_h[cfg.list_of_alerts[i]] =
+            m_alert_agent[cfg.list_of_alerts[i]].protocol_delay_agent.sequencer;
       end
     end
 
