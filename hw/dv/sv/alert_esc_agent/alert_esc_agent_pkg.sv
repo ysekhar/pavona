@@ -7,6 +7,7 @@ package alert_esc_agent_pkg;
   import uvm_pkg::*;
   import dv_lib_pkg::*;
   import dv_utils_pkg::*;
+  import clk_rst_agent_pkg::*;
   import prim_alert_pkg::*;
   import prim_esc_pkg::*;
 
@@ -22,6 +23,29 @@ package alert_esc_agent_pkg;
     AlertEscSigTrans,
     AlertEscIntFail
   } alert_esc_trans_type_e;
+
+  // Immutable observation boundaries published by the reset-safe monitor.
+  // These distinguish physical boundaries from the broader transaction category.
+  typedef enum {
+    AlertEscObsNone,
+    AlertEscObsAlertPins,
+    AlertEscObsEscPins,
+    AlertEscObsAlertPingStart,
+    AlertEscObsAlertPingComplete,
+    AlertEscObsAlertHandshakeStart,
+    AlertEscObsAlertHandshakeComplete,
+    AlertEscObsAlertInitRequest,
+    AlertEscObsAlertInitComplete,
+    AlertEscObsNativeAlertStart,
+    AlertEscObsNativeAlertComplete,
+    AlertEscObsAlertIntegrityFailure,
+    AlertEscObsEscPingStart,
+    AlertEscObsEscPingComplete,
+    AlertEscObsEscInterfaceRequest,
+    AlertEscObsEscalationStart,
+    AlertEscObsEscalationComplete,
+    AlertEscObsEscIntegrityFailure
+  } alert_esc_observation_e;
 
   typedef enum {
     AlertPingReceived,
@@ -51,6 +75,24 @@ package alert_esc_agent_pkg;
     HasAlertBeforeAfterIntFail = 'b11
   } alert_sig_int_err_e;
 
+  typedef enum {
+    EscAssert,
+    EscRelease,
+    EscPing
+  } esc_command_e;
+
+  // Each command updates only the selected endpoint. Peer responses are observed by sequences.
+  typedef enum {
+    AlertAssert,
+    AlertRelease,
+    AlertInitResponse,
+    AlertIntegrity,
+    AlertAckAssert,
+    AlertAckRelease,
+    AlertInitRequest,
+    AlertPingToggle
+  } alert_command_e;
+
   // macro includes
   `include "uvm_macros.svh"
   `include "dv_macros.svh"
@@ -59,12 +101,25 @@ package alert_esc_agent_pkg;
   `include "alert_esc_seq_item.sv"
   `include "alert_esc_agent_cfg.sv"
   `include "alert_esc_agent_cov.sv"
+  `include "alert_esc_sequencer.sv"
+  `include "alert_esc_rst_safe_sequencer.sv"
+  `include "alert_esc_rst_safe_base_driver.sv"
+  `include "alert_sender_rst_safe_driver.sv"
+  `include "alert_receiver_rst_safe_driver.sv"
+  `include "esc_sender_rst_safe_driver.sv"
+  `include "esc_receiver_rst_safe_driver.sv"
+  `include "alert_esc_rst_safe_monitor.sv"
+  `include "esc_alert_rst_safe_config_params.sv"
+  `include "seq_lib/alert_esc_rst_safe_base_seq.sv"
+  `include "seq_lib/alert_esc_rst_safe_alert_seq.sv"
+  `include "seq_lib/alert_esc_rst_safe_response_seq.sv"
+  `include "seq_lib/alert_esc_rst_safe_integrity_seq.sv"
+  `include "alert_esc_rst_safe_agent.sv"
   `include "alert_esc_base_driver.sv"
   `include "alert_sender_driver.sv"
   `include "alert_receiver_driver.sv"
   `include "esc_sender_driver.sv"
   `include "esc_receiver_driver.sv"
-  `include "alert_esc_sequencer.sv"
   `include "alert_esc_base_monitor.sv"
   `include "alert_monitor.sv"
   `include "esc_monitor.sv"
@@ -79,6 +134,10 @@ package alert_esc_agent_pkg;
   `include "seq_lib/alert_sender_seq.sv"
   `include "seq_lib/esc_receiver_base_seq.sv"
   `include "seq_lib/esc_receiver_esc_rsp_seq.sv"
+
+  `include "seq_lib/alert_receiver_rst_safe_response_seq.sv"
+  `include "seq_lib/alert_receiver_rst_safe_ping_seq.sv"
+  `include "seq_lib/esc_sender_rst_safe_seq.sv"
 
   `include "alert_esc_agent.sv"
 endpackage

@@ -25,12 +25,41 @@ class alert_esc_seq_item extends uvm_sequence_item;
   rand esc_handshake_e        esc_handshake_sta;
   rand int                    sig_cycle_cnt;
 
+  // Reset-safe monitor metadata. A START observation is never modified into a
+  // completion observation; completion is published as a separate item that
+  // carries the original start edge.
+  alert_esc_observation_e observation_kind = AlertEscObsNone;
+  longint unsigned       start_ref_edge;
+  longint unsigned       observation_ref_edge;
+  longint unsigned       observed_duration;
+
+  // Physical samples retain both wires, including invalid encodings during initialization.
+  // Commands and observations use separate objects; subscribers must not modify observations.
+  alert_tx_t observed_alert_tx;
+  alert_rx_t observed_alert_rx;
+  esc_tx_t observed_esc_tx;
+  esc_rx_t observed_esc_rx;
+  alert_command_e alert_command = AlertRelease;
+
+  // The owning sequence selects response policy before submitting the item.
+  // Escalation response commands retain their protocol-clock delay and omission controls.
+  int unsigned response_delay;
+  bit          omit_response;
+  bit          response_observed;
+
   // delays
   rand int unsigned ping_delay;
   rand int unsigned ack_delay;
   rand int unsigned ack_stable;
   rand int unsigned alert_delay;
   rand int unsigned int_err_cyc;
+  // Explicit value driven onto both wires during a differential-integrity
+  // operation. Keeping this choice in the item makes the driver deterministic;
+  // the owning sequence or its immutable configuration selects the stimulus.
+  rand bit          integrity_value;
+
+  // The sequence selects an explicit escalation action instead of randomizing its meaning.
+  esc_command_e esc_command = EscRelease;
 
   extern constraint delay_c;
   // if agent is alert mode, cannot send any esc_rsp signal
@@ -53,7 +82,21 @@ class alert_esc_seq_item extends uvm_sequence_item;
     `uvm_field_int (ack_stable,        UVM_DEFAULT)
     `uvm_field_int (alert_delay,       UVM_DEFAULT)
     `uvm_field_int (int_err_cyc,       UVM_DEFAULT)
+    `uvm_field_int (integrity_value,   UVM_DEFAULT)
     `uvm_field_int (sig_cycle_cnt,     UVM_DEFAULT)
+    `uvm_field_enum(esc_command_e, esc_command, UVM_DEFAULT)
+    `uvm_field_enum(alert_command_e, alert_command, UVM_DEFAULT)
+    `uvm_field_int (observed_alert_tx, UVM_DEFAULT)
+    `uvm_field_int (observed_alert_rx, UVM_DEFAULT)
+    `uvm_field_int (observed_esc_tx, UVM_DEFAULT)
+    `uvm_field_int (observed_esc_rx, UVM_DEFAULT)
+    `uvm_field_enum(alert_esc_observation_e, observation_kind, UVM_DEFAULT)
+    `uvm_field_int (start_ref_edge,       UVM_DEFAULT | UVM_NOCOMPARE)
+    `uvm_field_int (observation_ref_edge, UVM_DEFAULT | UVM_NOCOMPARE)
+    `uvm_field_int (observed_duration,    UVM_DEFAULT | UVM_NOCOMPARE)
+    `uvm_field_int (response_delay,       UVM_DEFAULT)
+    `uvm_field_int (omit_response,        UVM_DEFAULT)
+    `uvm_field_int (response_observed,     UVM_DEFAULT)
     `uvm_field_enum(alert_sig_int_err_e,    alert_int_err_type,  UVM_DEFAULT)
     `uvm_field_enum(alert_esc_trans_type_e, alert_esc_type,      UVM_DEFAULT)
     `uvm_field_enum(alert_handshake_e,      alert_handshake_sta, UVM_DEFAULT)
