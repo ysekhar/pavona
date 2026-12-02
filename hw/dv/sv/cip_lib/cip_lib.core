@@ -47,6 +47,7 @@ filesets:
       - seq_lib/cip_mem_partial_access_seq.sv: {is_include_file: true}
       - seq_lib/cip_rand_rst_safe_base_vseq.sv: {is_include_file: true}
       - seq_lib/cip_rst_safe_intr_test_vseq.sv: {is_include_file: true}
+      - seq_lib/cip_rst_safe_alert_test_vseq.sv: {is_include_file: true}
       - seq_lib/cip_rst_safe_tl_errors_vseq.sv: {is_include_file: true}
       - seq_lib/cip_rst_safe_csr_vseq.sv: {is_include_file: true}
       - seq_lib/cip_rst_safe_mem_partial_access_vseq.sv: {is_include_file: true}

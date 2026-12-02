@@ -1,0 +1,18 @@
+// Copyright zeroRISC Inc.
+// Licensed under the Apache License, Version 2.0, see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
+{
+  // Keep the software alert test's default build mode and sequence-owned checking policy.
+  // The common test supplies the block types; no block-specific alert sequence is required.
+  // The sequence uses independent monitor observations to check requested handshakes and
+  // quiet intervals, and controls ACK permission to exercise writes during a pending alert.
+  tests: [
+    {
+      name: "{name}_rst_safe_alert_test"
+      uvm_test: "{name}_rst_safe_common_test"
+      uvm_test_seq: "cip_rst_safe_alert_test_vseq"
+      run_opts: ["+run_alert_test", "+en_scb=0"]
+      reseed: 50
+    }
+  ]
+}

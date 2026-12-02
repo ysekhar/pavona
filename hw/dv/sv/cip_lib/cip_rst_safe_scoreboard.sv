@@ -54,6 +54,12 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
   bit under_alert_handshake[string];
   expected_alert_t expected_alert[string];
   int alert_count[string];
+  // Derive ping state from physical observations rather than mutable agent configuration.
+  // Retain the existing policy: a handshake starting after PING is not native-alert proof.
+  // A native handshake already in progress must finish before that ping can be consumed.
+  protected bit alert_ping_pending[string];
+  protected bit alert_handshake_is_ping[string];
+  protected int unsigned observed_alert_ping_count[string];
 
   // intg check
   bit en_d_user_intg_chk = 1;
@@ -295,6 +301,29 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
           `uvm_info(`gfn, $sformatf("[cfg.en_scb=%0d] - Received alert_esc_item: \n%0s",
                                     cfg.en_scb, item.sprint), UVM_DEBUG)
           if (!cfg.en_scb) continue;
+          case (item.observation_kind)
+            // Pin changes are available for the separate protocol-checker work. The
+            // current source checker consumes only complete boundary observations.
+            AlertEscObsAlertPins, AlertEscObsAlertInitRequest,
+            AlertEscObsAlertInitComplete: continue;
+            AlertEscObsAlertPingStart: begin
+              alert_ping_pending[alert_name] = 1;
+              observed_alert_ping_count[alert_name]++;
+              continue;
+            end
+            AlertEscObsAlertHandshakeStart: begin
+              alert_handshake_is_ping[alert_name] = alert_ping_pending[alert_name];
+              if (alert_handshake_is_ping[alert_name]) continue;
+            end
+            AlertEscObsAlertHandshakeComplete: begin
+              if (alert_handshake_is_ping[alert_name]) begin
+                alert_handshake_is_ping[alert_name] = 0;
+                alert_ping_pending[alert_name] = 0;
+                continue;
+              end
+            end
+            default: ;
+          endcase
           if (item.alert_esc_type == AlertEscSigTrans && !item.ping_timeout &&
               item.alert_handshake_sta inside {AlertReceived, AlertAckComplete}) begin
             process_alert(alert_name, item);
@@ -372,7 +401,7 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
               // If the alert is due to ping, wait until the ping finished, then check again
               // by finishing this iteration of the loop body and leaving the alert `expected`
               // untouched .
-              wait (cfg.m_alert_agent_cfgs[alert_name].active_ping==0);
+              wait (!alert_ping_pending[alert_name]);
             end
           end
         end
@@ -383,11 +412,11 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
   // alert_due_to_ping flag is set when the alert sender is handling a ping, so the caller knows
   // it should not clear the `expected_alert[alert_name].expected` flag
   local task check_alert_triggered(string alert_name, output bit alert_due_to_ping);
-    int unsigned ping_count = cfg.m_alert_agent_cfgs[alert_name].ping_count;
+    int unsigned ping_count = observed_alert_ping_count[alert_name];
+    alert_due_to_ping = 0;
     // If the alert happens when we are in the middle of ping handshake phases then wait until we
     // are out of ping.
-    wait(!cfg.m_alert_agent_cfgs[alert_name].under_ping_handshake &&
-         !cfg.m_alert_agent_cfgs[alert_name].under_ping_handshake_ph_2);
+    wait (!alert_handshake_is_ping[alert_name]);
     // Add 1 extra negedge edge clock to make sure no race condition.
     repeat(alert_esc_agent_pkg::ALERT_B2B_DELAY + 1 + expected_alert[alert_name].max_delay) begin
       cfg.clk_rst_vif.wait_n_clks(1);
@@ -395,7 +424,7 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
     end
     // Ignore the alert if it's due to a ping by checking if there's been a ping since the
     // check started
-    if (ping_count != cfg.m_alert_agent_cfgs[alert_name].ping_count) begin
+    if (ping_count != observed_alert_ping_count[alert_name]) begin
       alert_due_to_ping = 1;
       return;
     end
@@ -791,6 +820,9 @@ class cip_rst_safe_scoreboard #(type RAL_T = dv_base_reg_block,
     // channel names. This also covers protocol-compatible FIFOs added by a
     // derived scoreboard.
     foreach (alert_fifos[alert_name]) alert_fifos[alert_name].flush();
+    alert_ping_pending.delete();
+    alert_handshake_is_ping.delete();
+    observed_alert_ping_count.delete();
     foreach (cfg.list_of_alerts[i]) begin
       expected_alert[cfg.list_of_alerts[i]] = '0;
       under_alert_handshake[cfg.list_of_alerts[i]] = 0;
